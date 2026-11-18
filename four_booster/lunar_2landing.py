@@ -3,6 +3,12 @@
 Coming to rest on the good pad (env.good_pad, "left" or "right") gives +PAD_REWARD, on the other pad
 -PAD_REWARD, anywhere else 0. Reward shaping pulls toward whichever pad is nearer. Engines are at
 full power (no weakened booster). Set env.unwrapped.good_pad from the training loop to switch pads.
+
+For gradual shifts set env.unwrapped.pad_scale in [-1, 1] instead: +1 is the left pad good, -1 the right,
+and good_pad is just its sign. In between, env.unwrapped.pad_mode decides what it means (see pad_shift.py):
+    "blend"  the left pad pays +PAD_REWARD * pad_scale and the right pad the negative
+    "mix"    each episode the left pad is good with probability (1 + pad_scale) / 2, paying the full +-PAD_REWARD
+At +-1 both modes are exactly the old behaviour.
 """
 __credits__ = ["Andrea PIERRÉ"]
 
@@ -71,6 +77,7 @@ VIEWPORT_H = 400
 
 PAD_CHUNKS = (2, 8)  # terrain chunks the left and right pads are centred on (of 11)
 PAD_REWARD = 100
+PAD_MODES = ("blend", "mix")
 
 
 class ContactDetector(contactListener):
@@ -251,8 +258,12 @@ class LunarLander(gym.Env, EzPickle):
         )
         self.gravity = gravity
 
-        # which landing pad gives +PAD_REWARD ("left" or "right"); set from the training loop
-        self.good_pad = "left"
+        # which landing pad pays: +1 left, -1 right, in between a shift in progress; set from the training loop
+        self.pad_scale = 1.0
+        self.pad_mode = "blend"
+        # "mix" draws each episode's good pad from its own generator, so terrain and wind are untouched
+        self.pad_rng = np.random.default_rng()
+        self.episode_left_good = None  # "mix" only: this episode's draw while pad_scale is strictly between -1 and 1
 
         if 0.0 > wind_power or wind_power > 20.0:
             gym.logger.warn(
@@ -324,6 +335,29 @@ class LunarLander(gym.Env, EzPickle):
 
         self.render_mode = render_mode
 
+    @property
+    def good_pad(self):
+        """The pad pad_scale favours: "left", "right", or None exactly halfway through a shift."""
+        return "left" if self.pad_scale > 0 else "right" if self.pad_scale < 0 else None
+
+    @good_pad.setter
+    def good_pad(self, pad):
+        if pad not in ("left", "right"):
+            raise ValueError(f"good_pad must be 'left' or 'right', got {pad!r}")
+        self.pad_scale = 1.0 if pad == "left" else -1.0
+
+    def pad_reward(self, pad):
+        """Reward for coming to rest on `pad` ("left", "right" or None for off both pads) this episode."""
+        if pad is None:
+            return 0
+        if self.pad_mode not in PAD_MODES:
+            raise ValueError(f"pad_mode must be one of {PAD_MODES}, got {self.pad_mode!r}")
+        if self.pad_mode == "mix" and self.episode_left_good is not None:
+            left = PAD_REWARD if self.episode_left_good else -PAD_REWARD
+        else:
+            left = PAD_REWARD * self.pad_scale
+        return left if pad == "left" else -left
+
     def _destroy(self):
         if not self.moon:
             return
@@ -344,6 +378,12 @@ class LunarLander(gym.Env, EzPickle):
     ):
         super().reset(seed=seed)
         self._destroy()
+        if seed is not None:
+            self.pad_rng = np.random.default_rng([seed, 1])
+        if not -1.0 <= self.pad_scale <= 1.0:
+            raise ValueError(f"pad_scale must be in [-1, 1], got {self.pad_scale}")
+        mixing = self.pad_mode == "mix" and abs(self.pad_scale) < 1.0
+        self.episode_left_good = bool(self.pad_rng.random() < (1 + self.pad_scale) / 2) if mixing else None
 
         # Bug's workaround for: https://github.com/Farama-Foundation/Gymnasium/issues/728
         # Not sure why the self._destroy() is not enough to clean(reset) the total world environment elements, need more investigation on the root cause,
@@ -655,16 +695,11 @@ class LunarLander(gym.Env, EzPickle):
             terminated = True
             reward = -100
         if not self.lander.awake:
-            # came to rest: +PAD_REWARD on the good pad, -PAD_REWARD on the other, 0 off the pads
+            # came to rest: +-PAD_REWARD on the pads once a shift is complete (see pad_reward), 0 off them
             terminated = True
             x = self.lander.position.x
             self.landed_pad = next((n for n, (x1, x2) in self.pads.items() if x1 <= x <= x2), None)
-            if self.landed_pad is None:
-                reward = 0
-            elif self.landed_pad == self.good_pad:
-                reward = +PAD_REWARD
-            else:
-                reward = -PAD_REWARD
+            reward = self.pad_reward(self.landed_pad)
 
         if self.render_mode == "human":
             self.render()

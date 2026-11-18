@@ -17,12 +17,16 @@ PARAM_LABELS = {
     "left_engine_scale": "left side engine",
     "left_main_scale": "left angled booster",
     "good_pad": "good pad",
+    "pad_scale": "left pad reward",
 }
 
 
 def _task_params(u):
-    return {k: (v if isinstance(v, str) else float(v)) for k, v in vars(u).items()
-            if k.endswith("_scale") or k == "good_pad"}
+    params = {k: (v if isinstance(v, str) else float(v)) for k, v in vars(u).items()
+              if k.endswith("_scale") or k == "good_pad"}
+    if "good_pad" in getattr(type(u), "__dict__", {}):  # lunar_2landing: a property derived from pad_scale
+        params["good_pad"] = u.good_pad or "neither"  # None exactly halfway through a gradual shift
+    return params
 
 
 def _r(x):

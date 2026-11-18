@@ -3,10 +3,12 @@
     python run.py                                  # every task, mlp
     python run.py --suite booster                  # one task
     python run.py --suite booster 2landing --model mlp --episodes 1000
+    python run.py --suite 2landing --pad-switch hazard --pad-hazard 0.002 --pad-ramp 300 --pad-mode mix
 
 Tasks
     booster    lunar_booster.py: the left angled booster is weakened for part of training (BOOSTER_* below)
-    2landing   lunar_2landing.py: two pads, +100 and -100; which pad is good can switch (PAD_* below)
+    2landing   lunar_2landing.py: two pads, +100 and -100; which pad is good can switch, at a rate and
+               speed you choose (PAD_* below, or the --pad-* flags; details in pad_shift.py)
     tethered   lunar_tethered.py: two landers joined by a rope, one Agent each (see run_tethered.py);
                default run_tethered.EPISODES episodes; no episodes.json (the viewer is single-lander), final.gif instead
 
@@ -14,7 +16,6 @@ Outputs go to outputs/<task>_<model>/: checkpoints, returns.png, and episodes.js
 """
 import argparse
 import importlib
-import random
 import sys
 from pathlib import Path
 
@@ -27,6 +28,7 @@ sys.path.insert(0, str(HERE.parent))  # shared episode_recorder.py
 from episode_recorder import EpisodeRecorder  # noqa: E402
 
 import lunar_2landing  # noqa: E402
+from pad_shift import SWITCH_MODES, PadShift  # noqa: E402
 import lunar_booster  # noqa: E402
 import run_tethered  # noqa: E402
 
@@ -39,13 +41,17 @@ BOOSTER_ENGINE = "left_main_scale"    # env attribute scaling the left angled bo
 BOOSTER_SCALE = 0.0                   # power while weakened
 BOOSTER_WEAK = (1 / 3, 2 / 3)         # weakened between these fractions of training
 
-# ---- 2landing task: which pad is good ----
+# ---- 2landing task: which pad is good, how often that changes, and how fast ----
 PAD_START = "left"          # good pad at the start of training
 PAD_SWITCH = "at"           # "never", "at" (swap at each PAD_SWITCH_AT fraction of training),
-                            # "every" (swap every PAD_SWITCH_EVERY episodes), "random" (coin flip per episode)
+                            # "every" (swap every PAD_SWITCH_EVERY episodes),
+                            # "hazard" (swap with probability PAD_HAZARD each episode), "random" (coin flip per episode)
 PAD_SWITCH_AT = (1 / 3, 2 / 3)
 PAD_SWITCH_EVERY = 1500
-PAD_SEED = 0                # for "random"
+PAD_HAZARD = 0.001          # for "hazard": expected 1 / PAD_HAZARD episodes between swaps
+PAD_RAMP = 0                # episodes each swap takes; 0 = instant (the original behaviour)
+PAD_MODE = "blend"          # during a ramp: "blend" slides the pad reward, "mix" shifts the odds of which pad pays
+PAD_SEED = 0                # for "hazard", "random", and "mix"
 
 
 def booster_schedule(episodes):
@@ -61,28 +67,17 @@ def booster_schedule(episodes):
 
 
 def pad_schedule(episodes):
-    other = {"left": "right", "right": "left"}
-    rng = random.Random(PAD_SEED)
-
-    def good_pad(episode):
-        if PAD_SWITCH == "never":
-            return PAD_START
-        if PAD_SWITCH == "random":
-            return rng.choice(("left", "right"))
-        if PAD_SWITCH == "at":
-            swaps = sum(episode >= int(f * episodes) for f in PAD_SWITCH_AT)
-        elif PAD_SWITCH == "every":
-            swaps = episode // PAD_SWITCH_EVERY
-        else:
-            raise ValueError(f"unknown PAD_SWITCH {PAD_SWITCH!r}")
-        return PAD_START if swaps % 2 == 0 else other[PAD_START]
+    shift = PadShift(episodes, start=PAD_START, switch=PAD_SWITCH, at=PAD_SWITCH_AT, every=PAD_SWITCH_EVERY,
+                     hazard=PAD_HAZARD, ramp=PAD_RAMP, seed=PAD_SEED)
+    seeded = []
 
     def schedule(env, episode):
-        pad = good_pad(episode)
-        if env.good_pad != pad:
-            env.good_pad = pad
-            return None if PAD_SWITCH == "random" else f"good pad -> {pad}"
-        return None
+        if not seeded:  # once per run: the mode, and the generator "mix" draws each episode's pad from
+            env.pad_mode = PAD_MODE
+            env.pad_rng = np.random.default_rng(PAD_SEED)
+            seeded.append(True)
+        env.pad_scale, msg = shift(episode)
+        return None if PAD_SWITCH == "random" else msg
     return schedule
 
 
@@ -112,7 +107,17 @@ def main():
     ap.add_argument("--model", default="mlp", choices=MODELS)
     ap.add_argument("--episodes", type=int, default=None,
                     help=f"default: {EPISODES}; tethered: {run_tethered.EPISODES}")
+    pad = ap.add_argument_group("2landing: how often and how fast the good pad changes (defaults: PAD_* constants)")
+    pad.add_argument("--pad-switch", choices=SWITCH_MODES, help=f"when the good pad changes (default {PAD_SWITCH})")
+    pad.add_argument("--pad-every", type=int, help=f"episodes between swaps for --pad-switch every (default {PAD_SWITCH_EVERY})")
+    pad.add_argument("--pad-hazard", type=float, help=f"swap probability per episode for --pad-switch hazard (default {PAD_HAZARD})")
+    pad.add_argument("--pad-ramp", type=int, help=f"episodes each swap takes, 0 = instant (default {PAD_RAMP})")
+    pad.add_argument("--pad-mode", choices=lunar_2landing.PAD_MODES, help=f"what a swap in progress means (default {PAD_MODE})")
+    pad.add_argument("--pad-seed", type=int, help=f"seed for hazard, random and mix (default {PAD_SEED})")
     args = ap.parse_args()
+    overrides = {"PAD_SWITCH": args.pad_switch, "PAD_SWITCH_EVERY": args.pad_every, "PAD_HAZARD": args.pad_hazard,
+                 "PAD_RAMP": args.pad_ramp, "PAD_MODE": args.pad_mode, "PAD_SEED": args.pad_seed}
+    globals().update({k: v for k, v in overrides.items() if v is not None})
 
     tasks = list(TASKS) if "all" in args.suite else list(dict.fromkeys(args.suite))
     model = importlib.import_module(f"models.{args.model}")

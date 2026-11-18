@@ -35,6 +35,25 @@ python probe_plateau.py <ckpt in checkpoints/remap_lunar/> [...] [--directions 8
 
 Hyperparameters for `reinforce_*.py` (`EPISODES`, `SWITCH`, `LR_*`, ...) are constants at the top of each file.
 
+### Rate of the reward shift (`four_booster`, 2landing task)
+
+Two rates control the two-pad task: how often the good pad changes, and how long each change takes.
+
+```bash
+cd four_booster
+python run.py --suite 2landing                                         # as before: instant swaps at 1/3 and 2/3
+python run.py --suite 2landing --pad-ramp 500                          # same swaps, each spread over 500 episodes
+python run.py --suite 2landing --pad-switch hazard --pad-hazard 0.002  # swap with probability 0.002 per episode
+python run.py --suite 2landing --pad-switch hazard --pad-hazard 0.002 --pad-ramp 300 --pad-mode mix
+python test_pad_shift.py                                               # checks, incl. defaults = old behaviour
+```
+
+- `--pad-switch never|at|every|hazard|random`: when the good pad changes. `hazard` is a constant chance per episode, the volatility manipulation used in human studies (Behrens et al. 2007).
+- `--pad-ramp N`: episodes each change takes. `0` is the old instant swap.
+- `--pad-mode blend|mix`: what happens mid-change. `blend` slides the pad reward (+100, +50, 0, -50, -100). `mix` keeps it at ±100 but shifts the odds of which pad pays, so the expected reward is the same as `blend` at every step and only the outcome distribution differs.
+
+The env exposes this as `env.pad_scale` in [-1, 1] (+1: left pad good), with `env.good_pad` kept as its sign so older code still works. Defaults reproduce the old schedule exactly (checked in `test_pad_shift.py`). Details are in `four_booster/pad_shift.py`. `three_booster` is unchanged.
+
 ## Outputs
 
 | Script | Writes |
