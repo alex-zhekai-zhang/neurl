@@ -21,7 +21,8 @@ SWITCH = 1500
 TRANSITION_EPISODES = 500  # 0 = instant swap; larger = slower transition
 BATCH_EPISODES = 10
 ANNEAL_EPISODES = 30
-ROOT = Path(__file__).resolve().parent
+# Keep results at the repository root after the scripts were moved to legacy.
+ROOT = Path(__file__).resolve().parents[2]
 NORMAL = [0, 1, 2, 3]
 SWAPPED = [0, 3, 2, 1]
 

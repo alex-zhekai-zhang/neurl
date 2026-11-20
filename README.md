@@ -12,29 +12,33 @@ python -m pip install --no-build-isolation "gymnasium[box2d]" torch matplotlib p
 
 ## Usage
 
+The original REINFORCE scripts now live in `legacy/old_scripts/`. Run the
+commands below from the repository root. The configurable control-reversal
+experiment still saves its results in the root `runs/` directory.
+
 ```bash
 # REINFORCE on CartPole; left/right swap at SWITCH
-python reinforce_cartpole.py
+python legacy/old_scripts/reinforce_cartpole.py
 
 # LunarLander: instant reversal versus gradual probabilistic reversal
-python reinforce_lunar.py --transition-episodes 0 --seed 0
-python reinforce_lunar.py --transition-episodes 500 --seed 0
+python legacy/old_scripts/reinforce_lunar.py --transition-episodes 0 --seed 0
+python legacy/old_scripts/reinforce_lunar.py --transition-episodes 500 --seed 0
 
 # render an animation from either completed run
-python animate_lunar.py --run-dir runs/transition_500_seed0
+python legacy/old_scripts/animate_lunar.py --run-dir runs/transition_500_seed0
 
 # reinforce_lunar.py + at the switch, reset policy entropy to the untrained level
-python reinforce_lunar_reset.py [--seed 0]              # with reset
-python reinforce_lunar_reset.py [--seed 0] --no-reset   # same code, no reset
+python legacy/old_scripts/reinforce_lunar_reset.py [--seed 0]              # with reset
+python legacy/old_scripts/reinforce_lunar_reset.py [--seed 0] --no-reset   # same code, no reset
 
 # phase 1: train trunk from scratch, 4x4 action-connect layer frozen at identity
 # switch:  swap left/right engines, check the permutation matrix restores the policy exactly
 # phase 2: train only the action-connect layer (--phase2 connect) or the whole network (--phase2 all)
-python remap_lunar.py [--phase2 connect|all] [--reset-entropy] [--switch 3000] [--post-episodes 5000] \
+python legacy/old_scripts/remap_lunar.py [--phase2 connect|all] [--reset-entropy] [--switch 3000] [--post-episodes 5000] \
                       [--lr 1e-3] [--connect-lr 1e-2] [--trunk-lr 1e-3] [--seed 0] [--eval-episodes 20]
 
 # entropy, gradient norm, and return under random weight perturbations, on swapped controls
-python probe_plateau.py <ckpt in checkpoints/remap_lunar/> [...] [--directions 8] [--episodes 10]
+python legacy/old_scripts/probe_plateau.py <ckpt in checkpoints/remap_lunar/> [...] [--directions 8] [--episodes 10]
 ```
 
 ### Configurable LunarLander transition
@@ -60,8 +64,8 @@ swapped controls. It does not show the gradual transition itself.
 Example short end-to-end check (too short to learn good landings):
 
 ```bash
-python reinforce_lunar.py --episodes 30 --switch 10 --transition-episodes 10 --output-dir runs/smoke
-python animate_lunar.py --run-dir runs/smoke
+python legacy/old_scripts/reinforce_lunar.py --episodes 30 --switch 10 --transition-episodes 10 --output-dir runs/smoke
+python legacy/old_scripts/animate_lunar.py --run-dir runs/smoke
 open runs/smoke/figure.png
 open runs/smoke/lunar.gif
 ```
@@ -71,6 +75,25 @@ fixed while varying transition duration. Repeat with several seeds before
 making claims about which duration works best. Environment resets use
 `seed + episode_index`; policy and remapping randomness are also seeded.
 Other `reinforce_*.py` scripts still use constants at the top of each file.
+
+### Rate of the reward shift (`four_booster`, 2landing task)
+
+Two rates control the two-pad task: how often the good pad changes, and how long each change takes.
+
+```bash
+cd four_booster
+python run.py --suite 2landing                                         # as before: instant swaps at 1/3 and 2/3
+python run.py --suite 2landing --pad-ramp 500                          # same swaps, each spread over 500 episodes
+python run.py --suite 2landing --pad-switch hazard --pad-hazard 0.002  # swap with probability 0.002 per episode
+python run.py --suite 2landing --pad-switch hazard --pad-hazard 0.002 --pad-ramp 300 --pad-mode mix
+python test_pad_shift.py                                               # checks, incl. defaults = old behaviour
+```
+
+- `--pad-switch never|at|every|hazard|random`: when the good pad changes. `hazard` is a constant chance per episode, the volatility manipulation used in human studies (Behrens et al. 2007).
+- `--pad-ramp N`: episodes each change takes. `0` is the old instant swap.
+- `--pad-mode blend|mix`: what happens mid-change. `blend` slides the pad reward (+100, +50, 0, -50, -100). `mix` keeps it at ±100 but shifts the odds of which pad pays, so the expected reward is the same as `blend` at every step and only the outcome distribution differs.
+
+The env exposes this as `env.pad_scale` in [-1, 1] (+1: left pad good), with `env.good_pad` kept as its sign so older code still works. Defaults reproduce the old schedule exactly (checked in `test_pad_shift.py`). Details are in `four_booster/pad_shift.py`. `three_booster` is unchanged.
 
 ## Outputs
 
