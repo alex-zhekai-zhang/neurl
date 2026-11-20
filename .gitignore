@@ -2,3 +2,6 @@ hehehehaw/
 __pycache__/
 *.pt
 .DS_Store
+
+.venv/
+runs/

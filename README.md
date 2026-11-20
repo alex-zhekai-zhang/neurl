@@ -3,8 +3,11 @@
 ## Setup
 
 ```bash
-source hehehehaw/bin/activate
-pip install "gymnasium[box2d]" torch matplotlib pillow
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install setuptools wheel swig
+python -m pip install --no-build-isolation "gymnasium[box2d]" torch matplotlib pillow
 ```
 
 ## Usage
@@ -13,11 +16,12 @@ pip install "gymnasium[box2d]" torch matplotlib pillow
 # REINFORCE on CartPole; left/right swap at SWITCH
 python reinforce_cartpole.py
 
-# REINFORCE on LunarLander; left/right engine swap at SWITCH
-python reinforce_lunar.py
+# LunarLander: instant reversal versus gradual probabilistic reversal
+python reinforce_lunar.py --transition-episodes 0 --seed 0
+python reinforce_lunar.py --transition-episodes 500 --seed 0
 
-# render a GIF from the reinforce_lunar.py checkpoints
-python animate_lunar.py
+# render an animation from either completed run
+python animate_lunar.py --run-dir runs/transition_500_seed0
 
 # reinforce_lunar.py + at the switch, reset policy entropy to the untrained level
 python reinforce_lunar_reset.py [--seed 0]              # with reset
@@ -33,15 +37,48 @@ python remap_lunar.py [--phase2 connect|all] [--reset-entropy] [--switch 3000] [
 python probe_plateau.py <ckpt in checkpoints/remap_lunar/> [...] [--directions 8] [--episodes 10]
 ```
 
-Hyperparameters for `reinforce_*.py` (`EPISODES`, `SWITCH`, `LR_*`, ...) are constants at the top of each file.
+### Configurable LunarLander transition
+
+`reinforce_lunar.py` accepts `--episodes` (6000), `--switch` (1500),
+`--transition-episodes` (500), `--seed` (0), and `--output-dir`.
+Episode indices start at zero. Before `--switch`, controls are normal.
+For duration D > 0, the probability of swapped controls at episode e is
+`min(1, (e - switch) / D)`. For D = 0, controls reverse instantly at the switch.
+During transition, a new normal/swapped mapping is drawn for each action;
+this introduces temporary control uncertainty, not reduced engine strength.
+The reward formula is unchanged. Learning rate and transition rate are separate.
+
+Runs are saved under `runs/transition_<duration>_seed<seed>/`. Existing run
+folders are never overwritten: use a new `--output-dir` to repeat a run.
+Each folder contains `config.json`, `returns.csv` (zero-based episode index,
+return, swap probability), `figure.png`, and initial/switch/final checkpoints.
+The animation command adds `lunar.gif` to the same folder. Its four segments
+show the untrained policy, pre-transition policy with normal controls, that
+same policy with fully swapped controls, and the final policy with fully
+swapped controls. It does not show the gradual transition itself.
+
+Example short end-to-end check (too short to learn good landings):
+
+```bash
+python reinforce_lunar.py --episodes 30 --switch 10 --transition-episodes 10 --output-dir runs/smoke
+python animate_lunar.py --run-dir runs/smoke
+open runs/smoke/figure.png
+open runs/smoke/lunar.gif
+```
+
+For comparisons, keep seed, switch time, total episodes, and learning settings
+fixed while varying transition duration. Repeat with several seeds before
+making claims about which duration works best. Environment resets use
+`seed + episode_index`; policy and remapping randomness are also seeded.
+Other `reinforce_*.py` scripts still use constants at the top of each file.
 
 ## Outputs
 
 | Script | Writes |
 |---|---|
 | `reinforce_cartpole.py` | `checkpoints/cartpole_ckpt_{init,switch}.pt`, `checkpoints/reinforce_cartpole.pt`, `figures/cartpole_figure.png` |
-| `reinforce_lunar.py` | `ckpt_{init,switch}.pt`, `reinforce_lunar.pt`, `figure.png` (in the working directory) |
+| `reinforce_lunar.py` | `runs/transition_<duration>_seed<seed>/{ckpt_init.pt,ckpt_switch.pt,reinforce_lunar.pt,figure.png,returns.csv,config.json}` |
 | `reinforce_lunar_reset.py` | `checkpoints/lunar_reset/{reset,noreset}_seed<seed>_{init,switch,final}.pt`, `figures/lunar_reset/{reset,noreset}_seed<seed>.png` |
-| `animate_lunar.py` | `figures/lunar.gif` |
+| `animate_lunar.py` | `<run-dir>/lunar.gif` |
 | `remap_lunar.py` | `checkpoints/remap_lunar/<tag>_{switch,final}.pt`, `figures/remap_lunar/<tag>.png`; `<tag>` = `seed<seed>[_all_trunklr<lr>][_entreset]` |
 | `probe_plateau.py` | prints only |
